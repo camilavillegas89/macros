@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { num, shortDay } from '../lib'
+import { num, shortDay, type GroupKey } from '../lib'
 
 type Point = { day: string; value: number }
 
 /** Barras por día de un solo macro, con línea de meta y tooltip al tocar */
 export function BarChart({
   data, goal, series, label, unit = 'g',
-}: { data: Point[]; goal: number; series: 'protein' | 'carbs' | 'fat'; label: string; unit?: string }) {
+}: { data: Point[]; goal: number; series: GroupKey; label: string; unit?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(320)
   const [hover, setHover] = useState<number | null>(null)
@@ -44,7 +44,7 @@ export function BarChart({
     <figure className="chart" aria-label={`${label} por día`}>
       <figcaption>
         <span className={`dot ${series}`} /> {label}
-        <span className="muted small"> · meta {num(goal)} {unit}</span>
+        <span className="muted small"> · {goal > 0 ? `meta ${num(goal)} ${unit}` : 'libre consumo'}</span>
       </figcaption>
       <div
         ref={ref}

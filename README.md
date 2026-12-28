@@ -1,11 +1,12 @@
 # Macros
 
-App para registrar proteínas, carbohidratos y grasas de cada día, instalable en el iPhone como PWA.
+App para llevar la cuenta de las **porciones** de cada día (proteínas, carbohidratos, grasas, frutas, lácteos y vegetales), instalable en el iPhone como PWA.
 
-- **Día**: comidas separadas en desayuno, almuerzo, cena y snacks, más el ejercicio del día. Muestra el progreso contra tus metas.
-- **Alimentos**: tus alimentos guardados, con sus macros por porción.
+- **Día**: comidas separadas en desayuno, almuerzo, cena y snacks, más el ejercicio del día. Muestra las porciones contra tus metas y los gramos aproximados de proteína, carbohidratos y grasa.
+- **Registro**: eliges un alimento y cuántas porciones comiste, o anotas solo el grupo y el número de porciones.
+- **Alimentos**: tus alimentos, a cuánto equivale 1 porción y en qué grupos cuenta (ej. leguminosas = 1 proteína + 1 carbohidrato).
 - **Historial**: gráficas de 7, 14 o 30 días y una tabla por día.
-- **Metas**: proteína, carbohidratos y grasa en gramos. Las calorías se calculan solas (4/4/9 kcal por gramo).
+- **Metas**: porciones por grupo; 0 = libre consumo.
 
 Los datos se guardan en Supabase. Cada usuario solo puede ver sus propios datos (Row Level Security).
 
@@ -14,6 +15,7 @@ Los datos se guardan en Supabase. Cada usuario solo puede ver sus propios datos 
 ### 1. Supabase (gratis)
 1. Crea una cuenta y un proyecto en [supabase.com](https://supabase.com).
 2. Ve a **SQL Editor → New query**, pega el contenido de [`supabase/schema.sql`](supabase/schema.sql) y dale a **Run**.
+   Si tu proyecto se creó con la versión anterior (en gramos), corre también [`supabase/migrations/002_porciones.sql`](supabase/migrations/002_porciones.sql).
 3. En **Project Settings → API** copia la **Project URL** y la clave **anon public**.
 4. En **Authentication → URL Configuration** pon como **Site URL** la dirección de la app (paso 2).
 

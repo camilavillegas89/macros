@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
-import { MACROS, addDays, entryMacros, kcal, num, shortDay, today, type Entry, type Goals, type Macros } from '../lib'
+import { GROUPS, addDays, entryPortions, grams, normPortions, num, shortDay, sum, today, zero, type Entry, type Goals, type Portions } from '../lib'
 import { BarChart } from '../components/BarChart'
 
 const RANGES = [7, 14, 30]
@@ -15,32 +15,31 @@ export default function History({ goals, openDay }: { goals: Goals; openDay: (d:
   useEffect(() => {
     setRows(null)
     Promise.all([
-      supabase.from('entries').select('day, servings, protein, carbs, fat').gte('day', start).lte('day', end),
+      supabase.from('entries').select('*').gte('day', start).lte('day', end),
       supabase.from('exercises').select('day').gte('day', start).lte('day', end),
     ]).then(([e, x]) => {
-      setRows(((e.data ?? []) as Entry[]).map((r) => ({ ...r, servings: +r.servings, protein: +r.protein, carbs: +r.carbs, fat: +r.fat })))
+      setRows(((e.data ?? []) as Entry[]).map((r) => ({ ...normPortions(r), servings: Number(r.servings) })))
       setExDays(new Set(((x.data ?? []) as { day: string }[]).map((r) => r.day)))
     })
   }, [start, end])
 
   const days = useMemo(() => {
-    const out: { day: string; m: Macros; logged: boolean }[] = []
-    for (let i = 0; i < range; i++) out.push({ day: addDays(start, i), m: { protein: 0, carbs: 0, fat: 0 }, logged: false })
+    const out: { day: string; p: Portions; logged: boolean }[] = []
+    for (let i = 0; i < range; i++) out.push({ day: addDays(start, i), p: zero(), logged: false })
     const idx = new Map(out.map((d, i) => [d.day, i]))
     for (const r of rows ?? []) {
       const i = idx.get(r.day)
       if (i == null) continue
-      const m = entryMacros(r)
-      const d = out[i]
-      d.logged = true
-      d.m = { protein: d.m.protein + m.protein, carbs: d.m.carbs + m.carbs, fat: d.m.fat + m.fat }
+      out[i].logged = true
+      out[i].p = sum([out[i].p, entryPortions(r)])
     }
     return out
   }, [rows, range, start])
 
   const logged = days.filter((d) => d.logged)
-  const avg = (k: keyof Macros) => (logged.length ? logged.reduce((a, d) => a + d.m[k], 0) / logged.length : 0)
-  const avgK = logged.length ? logged.reduce((a, d) => a + kcal(d.m), 0) / logged.length : 0
+  const avg = sum(logged.map((d) => d.p))
+  for (const g of GROUPS) avg[g.key] = logged.length ? avg[g.key] / logged.length : 0
+  const avgG = grams(avg)
 
   return (
     <div className="page">
@@ -56,19 +55,20 @@ export default function History({ goals, openDay }: { goals: Goals; openDay: (d:
       </header>
 
       <section className="card stats">
-        <div>
-          <div className="stat-num">{num(avgK)}</div>
-          <div className="muted small">kcal promedio</div>
-        </div>
-        {MACROS.map((m) => (
-          <div key={m.key}>
-            <div className="stat-num">{num(avg(m.key))}<span className="unit">g</span></div>
-            <div className="muted small stat-label"><span className={`dot ${m.key}`} /> {m.key === 'carbs' ? 'Carbos' : m.label}</div>
+        {GROUPS.map((g) => (
+          <div key={g.key}>
+            <div className="stat-num">
+              {num(avg[g.key])}
+              {goals[g.key] > 0 && <span className="unit"> / {num(goals[g.key])}</span>}
+            </div>
+            <div className="muted small stat-label"><span className={`dot ${g.key}`} /> {g.label}</div>
           </div>
         ))}
         <p className="muted small full">
-          Promedio de {logged.length} {logged.length === 1 ? 'día registrado' : 'días registrados'} ·{' '}
-          {[...exDays].length} con ejercicio
+          Porciones promedio en {logged.length} {logged.length === 1 ? 'día registrado' : 'días registrados'} ·{' '}
+          {exDays.size} con ejercicio
+          <br />
+          Aprox. {num(avgG.protein, 0)} g proteína · {num(avgG.carbs, 0)} g carbohidratos · {num(avgG.fat, 0)} g grasa al día
         </p>
       </section>
 
@@ -77,13 +77,14 @@ export default function History({ goals, openDay }: { goals: Goals; openDay: (d:
       ) : (
         <>
           <section className="card charts">
-            {MACROS.map((m) => (
+            {GROUPS.map((g) => (
               <BarChart
-                key={m.key}
-                series={m.key}
-                label={m.label}
-                goal={goals[m.key]}
-                data={days.map((d) => ({ day: d.day, value: d.m[m.key] }))}
+                key={g.key}
+                series={g.key}
+                label={g.label}
+                goal={goals[g.key]}
+                unit="porc."
+                data={days.map((d) => ({ day: d.day, value: d.p[g.key] }))}
               />
             ))}
             <p className="muted small"><span className="goal-key" /> Meta diaria</p>
@@ -93,24 +94,26 @@ export default function History({ goals, openDay }: { goals: Goals; openDay: (d:
             <h2>Por día</h2>
             <table className="table">
               <thead>
-                <tr><th>Día</th><th>kcal</th><th>P</th><th>C</th><th>G</th></tr>
+                <tr>
+                  <th>Día</th>
+                  {GROUPS.map((g) => <th key={g.key} title={g.label}>{g.short}</th>)}
+                </tr>
               </thead>
               <tbody>
                 {[...days].reverse().map((d) => (
                   <tr key={d.day} onClick={() => openDay(d.day)}>
                     <td>
                       {shortDay(d.day)}
-                      {exDays.has(d.day) && <span className="ex-tag" title="Hubo ejercicio">ejercicio</span>}
+                      {exDays.has(d.day) && <span className="ex-tag" title="Hubo ejercicio">ejerc.</span>}
                     </td>
-                    <td>{d.logged ? num(kcal(d.m)) : '–'}</td>
-                    <td>{d.logged ? num(d.m.protein) : '–'}</td>
-                    <td>{d.logged ? num(d.m.carbs) : '–'}</td>
-                    <td>{d.logged ? num(d.m.fat) : '–'}</td>
+                    {GROUPS.map((g) => <td key={g.key}>{d.logged ? num(d.p[g.key]) : '–'}</td>)}
                   </tr>
                 ))}
               </tbody>
             </table>
-            <p className="muted small">Toca un día para verlo o editarlo.</p>
+            <p className="muted small">
+              {GROUPS.map((g) => `${g.short} = ${g.label}`).join(' · ')}. Toca un día para verlo o editarlo.
+            </p>
           </section>
         </>
       )}

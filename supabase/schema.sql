@@ -1,28 +1,38 @@
 -- Macros: esquema de base de datos
 -- Pégalo completo en Supabase → SQL Editor → New query → Run
 
--- Metas diarias (una fila por usuario)
+-- Todo se mide en PORCIONES por grupo:
+-- protein = proteínas, carbs = carbohidratos (almidones), fat = grasas,
+-- fruit = frutas, dairy = lácteos, veggies = vegetales
+
+-- Metas diarias (una fila por usuario). 0 = libre consumo
 create table if not exists public.goals (
   user_id uuid primary key default auth.uid() references auth.users on delete cascade,
-  protein numeric not null default 120,
-  carbs   numeric not null default 200,
-  fat     numeric not null default 60,
+  protein numeric not null default 13,
+  carbs   numeric not null default 7,
+  fat     numeric not null default 5,
+  fruit   numeric not null default 1,
+  dairy   numeric not null default 1,
+  veggies numeric not null default 0,
   updated_at timestamptz not null default now()
 );
 
--- Mis alimentos guardados (macros por porción)
+-- Mis alimentos: a cuánto equivale 1 porción y en qué grupos cuenta
 create table if not exists public.foods (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
   name text not null,
-  serving text not null default '100 g',
+  serving text not null default '1 porción',
   protein numeric not null default 0,
   carbs   numeric not null default 0,
   fat     numeric not null default 0,
+  fruit   numeric not null default 0,
+  dairy   numeric not null default 0,
+  veggies numeric not null default 0,
   created_at timestamptz not null default now()
 );
 
--- Lo que comí cada día (guarda una copia de los macros por porción)
+-- Lo que comí cada día (copia las porciones del alimento; servings = cuántas veces)
 create table if not exists public.entries (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
@@ -35,6 +45,9 @@ create table if not exists public.entries (
   protein numeric not null default 0,
   carbs   numeric not null default 0,
   fat     numeric not null default 0,
+  fruit   numeric not null default 0,
+  dairy   numeric not null default 0,
+  veggies numeric not null default 0,
   created_at timestamptz not null default now()
 );
 create index if not exists entries_user_day on public.entries (user_id, day);

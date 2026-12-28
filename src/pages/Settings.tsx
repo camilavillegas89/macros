@@ -1,19 +1,17 @@
 import { useState, type FormEvent } from 'react'
 import { supabase } from '../supabase'
-import { kcal, num, parseNum, type Goals } from '../lib'
+import { GROUPS, parseNum, zero, type GroupKey, type Goals } from '../lib'
 
 export default function Settings({ goals, setGoals, email }: { goals: Goals; setGoals: (g: Goals) => void; email: string }) {
-  const [protein, setProtein] = useState(String(goals.protein))
-  const [carbs, setCarbs] = useState(String(goals.carbs))
-  const [fat, setFat] = useState(String(goals.fat))
+  const [vals, setVals] = useState<Record<GroupKey, string>>(
+    Object.fromEntries(GROUPS.map((g) => [g.key, String(goals[g.key])])) as Record<GroupKey, string>,
+  )
   const [status, setStatus] = useState<string | null>(null)
-
-  const g = { protein: parseNum(protein), carbs: parseNum(carbs), fat: parseNum(fat) }
-  const total = kcal(g)
-  const pct = (v: number) => (total > 0 ? Math.round((v / total) * 100) : 0)
 
   async function save(e: FormEvent) {
     e.preventDefault()
+    const g = zero()
+    for (const x of GROUPS) g[x.key] = parseNum(vals[x.key])
     const { data: u } = await supabase.auth.getUser()
     const { error } = await supabase
       .from('goals')
@@ -29,23 +27,18 @@ export default function Settings({ goals, setGoals, email }: { goals: Goals; set
         <h1>Metas diarias</h1>
       </header>
       <form className="card form" onSubmit={save}>
-        <label>
-          <span><span className="dot protein" /> Proteína (g)</span>
-          <input inputMode="decimal" value={protein} onChange={(e) => setProtein(e.target.value)} />
-        </label>
-        <label>
-          <span><span className="dot carbs" /> Carbohidratos (g)</span>
-          <input inputMode="decimal" value={carbs} onChange={(e) => setCarbs(e.target.value)} />
-        </label>
-        <label>
-          <span><span className="dot fat" /> Grasa (g)</span>
-          <input inputMode="decimal" value={fat} onChange={(e) => setFat(e.target.value)} />
-        </label>
-        <div className="preview">
-          <strong>{num(total)} kcal al día</strong>
-          <span className="muted small">
-            P {pct(g.protein * 4)}% · C {pct(g.carbs * 4)}% · G {pct(g.fat * 9)}%
-          </span>
+        <p className="muted small">Porciones por día. Pon 0 para libre consumo (sin meta).</p>
+        <div className="goals-grid">
+          {GROUPS.map((g) => (
+            <label key={g.key}>
+              <span><span className={`dot ${g.key}`} /> {g.label}</span>
+              <input
+                inputMode="decimal"
+                value={vals[g.key]}
+                onChange={(e) => setVals((v) => ({ ...v, [g.key]: e.target.value }))}
+              />
+            </label>
+          ))}
         </div>
         {status && <p className={status.startsWith('Error') ? 'error' : 'ok'}>{status}</p>}
         <button className="btn primary">Guardar metas</button>

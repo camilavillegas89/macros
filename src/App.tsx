@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { configured, supabase } from './supabase'
-import { DEFAULT_GOALS, type Goals, today } from './lib'
+import { DEFAULT_GOALS, pickPortions, type Goals, today } from './lib'
 import Auth from './pages/Auth'
 import Today from './pages/Today'
 import Foods from './pages/Foods'
@@ -34,10 +34,10 @@ export default function App() {
     if (!session) return
     supabase
       .from('goals')
-      .select('protein, carbs, fat')
+      .select('*')
       .maybeSingle()
       .then(({ data }) => {
-        if (data) setGoals({ protein: +data.protein, carbs: +data.carbs, fat: +data.fat })
+        if (data) setGoals(pickPortions(data))
       })
   }, [session])
 

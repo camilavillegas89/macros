@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 import {
-  MEALS, addDays, dayLabel, entryMacros, kcal, num, parseNum, sum, today,
-  type Entry, type Exercise, type Food, type Goals, type Meal,
+  GROUPS, MEALS, addDays, dayLabel, entryPortions, mainGroup, normPortions, pickPortions, num, parseNum, sum, today, zero,
+  type Entry, type Exercise, type Food, type Goals, type GroupKey, type Meal, type Portions,
 } from '../lib'
-import { MacroSummary } from '../components/MacroSummary'
+import { PortionSummary } from '../components/MacroSummary'
+import { GroupFilter, PortionChips, Stepper } from '../components/Portions'
 import { Sheet } from '../components/Sheet'
 import { Icon } from '../components/Icon'
 import { FoodForm } from './Foods'
 
 type Props = { day: string; setDay: (d: string) => void; goals: Goals }
+
+const scale = (p: Portions, s: number): Portions => {
+  const out = zero()
+  for (const g of GROUPS) out[g.key] = p[g.key] * s
+  return out
+}
 
 export default function Today({ day, setDay, goals }: Props) {
   const [entries, setEntries] = useState<Entry[]>([])
@@ -39,7 +46,7 @@ export default function Today({ day, setDay, goals }: Props) {
     load()
   }, [load])
 
-  const totals = useMemo(() => sum(entries.map(entryMacros)), [entries])
+  const totals = useMemo(() => sum(entries.map(entryPortions)), [entries])
 
   async function removeEntry(id: string) {
     setEntries((list) => list.filter((e) => e.id !== id))
@@ -72,36 +79,37 @@ export default function Today({ day, setDay, goals }: Props) {
 
       {error && <p className="error card">No se pudieron cargar los datos: {error}</p>}
 
-      <MacroSummary totals={totals} goals={goals} />
+      <PortionSummary totals={totals} goals={goals} />
 
       {MEALS.map((meal) => {
         const list = entries.filter((e) => e.meal === meal.id)
-        const t = sum(list.map(entryMacros))
+        const t = sum(list.map(entryPortions))
         return (
           <section key={meal.id} className="card meal">
             <header className="meal-head">
               <h2>{meal.label}</h2>
-              {list.length > 0 && <span className="muted small">{num(kcal(t))} kcal</span>}
+              {list.length > 0 && (
+                <span className="muted small">
+                  {GROUPS.filter((g) => t[g.key] > 0).map((g) => `${num(t[g.key])} ${g.short}`).join(' · ')}
+                </span>
+              )}
             </header>
             {list.length > 0 && (
               <ul className="rows">
-                {list.map((e) => {
-                  const m = entryMacros(e)
-                  return (
-                    <li key={e.id}>
-                      <button className="row-main" onClick={() => setEditing(e)}>
-                        <span className="row-name">{e.name}</span>
-                        <span className="muted small">
-                          {num(e.servings, 2)} × {e.serving || 'porción'} · {num(kcal(m))} kcal
-                        </span>
-                        <MacroChips m={m} />
-                      </button>
-                      <button className="icon-btn subtle" onClick={() => removeEntry(e.id)} aria-label={`Borrar ${e.name}`}>
-                        <Icon name="trash" size={18} />
-                      </button>
-                    </li>
-                  )
-                })}
+                {list.map((e) => (
+                  <li key={e.id}>
+                    <button className="row-main" onClick={() => setEditing(e)}>
+                      <span className="row-name">{e.name}</span>
+                      {e.food_id || e.serving ? (
+                        <span className="muted small">{num(e.servings, 2)} × {e.serving || 'porción'}</span>
+                      ) : null}
+                      <PortionChips p={entryPortions(e)} />
+                    </button>
+                    <button className="icon-btn subtle" onClick={() => removeEntry(e.id)} aria-label={`Borrar ${e.name}`}>
+                      <Icon name="trash" size={18} />
+                    </button>
+                  </li>
+                ))}
               </ul>
             )}
             <button className="btn add" onClick={() => setAdding(meal.id)}>
@@ -167,24 +175,16 @@ export default function Today({ day, setDay, goals }: Props) {
 }
 
 function normEntry(e: Entry): Entry {
-  return { ...e, servings: +e.servings, protein: +e.protein, carbs: +e.carbs, fat: +e.fat }
-}
-
-export function MacroChips({ m }: { m: { protein: number; carbs: number; fat: number } }) {
-  return (
-    <span className="chips">
-      <span className="chip"><span className="dot protein" />P {num(m.protein)}</span>
-      <span className="chip"><span className="dot carbs" />C {num(m.carbs)}</span>
-      <span className="chip"><span className="dot fat" />G {num(m.fat)}</span>
-    </span>
-  )
+  return { ...normPortions(e), servings: Number(e.servings) }
 }
 
 function AddEntrySheet({
   day, meal, onClose, onAdded,
 }: { day: string; meal: Meal; onClose: () => void; onAdded: (e: Entry) => void }) {
+  const [mode, setMode] = useState<'food' | 'quick'>('food')
   const [foods, setFoods] = useState<Food[] | null>(null)
   const [q, setQ] = useState('')
+  const [group, setGroup] = useState<GroupKey | null>(null)
   const [picked, setPicked] = useState<Food | null>(null)
   const [servings, setServings] = useState('1')
   const [creating, setCreating] = useState(false)
@@ -197,21 +197,16 @@ function AddEntrySheet({
       .from('foods')
       .select('*')
       .order('name')
-      .then(({ data }) =>
-        setFoods(((data ?? []) as Food[]).map((f) => ({ ...f, protein: +f.protein, carbs: +f.carbs, fat: +f.fat }))),
-      )
+      .then(({ data }) => setFoods(((data ?? []) as Food[]).map((f) => normPortions(f))))
   }, [])
 
-  const filtered = (foods ?? []).filter((f) => f.name.toLowerCase().includes(q.trim().toLowerCase()))
+  const filtered = (foods ?? []).filter(
+    (f) => f.name.toLowerCase().includes(q.trim().toLowerCase()) && (!group || f[group] > 0),
+  )
 
-  async function add() {
-    if (!picked) return
+  async function insert(row: Omit<Entry, 'id' | 'day' | 'meal'>) {
     setBusy(true)
-    const row = {
-      day, meal, food_id: picked.id, name: picked.name, serving: picked.serving,
-      servings: parseNum(servings) || 1, protein: picked.protein, carbs: picked.carbs, fat: picked.fat,
-    }
-    const { data, error } = await supabase.from('entries').insert(row).select().single()
+    const { data, error } = await supabase.from('entries').insert({ day, meal, ...row }).select().single()
     setBusy(false)
     if (error) return setError(error.message)
     onAdded(normEntry(data as Entry))
@@ -223,6 +218,7 @@ function AddEntrySheet({
       <Sheet title="Nuevo alimento" onClose={onClose}>
         <FoodForm
           initialName={q}
+          initialGroup={group}
           onCancel={() => setCreating(false)}
           onSaved={(f) => {
             setFoods((l) => [...(l ?? []), f])
@@ -236,26 +232,30 @@ function AddEntrySheet({
 
   if (picked) {
     const s = parseNum(servings)
-    const m = { protein: picked.protein * s, carbs: picked.carbs * s, fat: picked.fat * s }
+    const p = scale(picked, s)
     return (
       <Sheet title={`${mealLabel}: ${picked.name}`} onClose={onClose}>
         <div className="form">
           <label>
-            Porciones de {picked.serving}
-            <div className="stepper">
-              <button type="button" className="btn" onClick={() => setServings(String(Math.max(0.25, s - 0.5)))}>−</button>
-              <input inputMode="decimal" value={servings} onChange={(e) => setServings(e.target.value)} />
-              <button type="button" className="btn" onClick={() => setServings(String(s + 0.5))}>+</button>
-            </div>
+            ¿Cuántas porciones? (1 porción = {picked.serving})
+            <Stepper value={servings} onChange={setServings} />
           </label>
           <div className="preview">
-            <strong>{num(kcal(m))} kcal</strong>
-            <MacroChips m={m} />
+            <strong>Cuenta como</strong>
+            <PortionChips p={p} />
           </div>
           {error && <p className="error">{error}</p>}
           <div className="actions">
             <button className="btn" onClick={() => setPicked(null)}>Atrás</button>
-            <button className="btn primary" disabled={busy || s <= 0} onClick={add}>Agregar</button>
+            <button
+              className="btn primary"
+              disabled={busy || s <= 0}
+              onClick={() => {
+                insert({ food_id: picked.id, name: picked.name, serving: picked.serving, servings: s, ...pickPortions(picked) })
+              }}
+            >
+              Agregar
+            </button>
           </div>
         </div>
       </Sheet>
@@ -264,33 +264,86 @@ function AddEntrySheet({
 
   return (
     <Sheet title={`Agregar a ${mealLabel.toLowerCase()}`} onClose={onClose}>
-      <div className="search">
-        <Icon name="search" size={18} />
-        <input placeholder="Buscar en mis alimentos" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <div className="segmented wide">
+        <button className={mode === 'food' ? 'active' : ''} onClick={() => setMode('food')}>Alimento</button>
+        <button className={mode === 'quick' ? 'active' : ''} onClick={() => setMode('quick')}>Solo porciones</button>
       </div>
-      <button className="btn add" onClick={() => setCreating(true)}>
-        <Icon name="plus" size={18} /> Crear alimento nuevo{q.trim() ? `: “${q.trim()}”` : ''}
-      </button>
-      {foods === null ? (
-        <p className="muted center small">Cargando…</p>
-      ) : filtered.length === 0 ? (
-        <p className="muted center small">
-          {foods.length === 0 ? 'Aún no tienes alimentos guardados. Crea el primero.' : 'Sin resultados.'}
-        </p>
+      {mode === 'quick' ? (
+        <QuickAdd busy={busy} error={error} onCancel={onClose} onSave={insert} />
       ) : (
-        <ul className="rows">
-          {filtered.map((f) => (
-            <li key={f.id}>
-              <button className="row-main" onClick={() => setPicked(f)}>
-                <span className="row-name">{f.name}</span>
-                <span className="muted small">{f.serving} · {num(kcal(f))} kcal</span>
-                <MacroChips m={f} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <div className="search">
+            <Icon name="search" size={18} />
+            <input placeholder="Buscar en mis alimentos" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+          <GroupFilter value={group} onChange={setGroup} />
+          {foods === null ? (
+            <p className="muted center small">Cargando…</p>
+          ) : filtered.length === 0 ? (
+            <p className="muted center small">
+              {foods.length === 0 ? 'Aún no tienes alimentos guardados.' : 'Sin resultados.'}
+            </p>
+          ) : (
+            <ul className="rows">
+              {filtered.map((f) => (
+                <li key={f.id}>
+                  <button className="row-main" onClick={() => setPicked(f)}>
+                    <span className="row-name">{f.name}</span>
+                    <span className="muted small">1 porción = {f.serving}</span>
+                    <PortionChips p={f} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <button className="btn add" onClick={() => setCreating(true)}>
+            <Icon name="plus" size={18} /> Crear alimento nuevo{q.trim() ? `: “${q.trim()}”` : ''}
+          </button>
+        </>
       )}
     </Sheet>
+  )
+}
+
+/** Registro manual: solo el grupo y cuántas porciones */
+function QuickAdd({
+  busy, error, onCancel, onSave,
+}: { busy: boolean; error: string | null; onCancel: () => void; onSave: (row: Omit<Entry, 'id' | 'day' | 'meal'>) => void }) {
+  const [group, setGroup] = useState<GroupKey>('protein')
+  const [count, setCount] = useState('1')
+  const [note, setNote] = useState('')
+  const n = parseNum(count)
+  const g = GROUPS.find((x) => x.key === group)!
+
+  return (
+    <div className="form">
+      <div className="group-grid">
+        {GROUPS.map((x) => (
+          <button key={x.key} type="button" className={`group-btn ${group === x.key ? 'active' : ''}`} onClick={() => setGroup(x.key)}>
+            <span className={`dot ${x.key}`} /> {x.label}
+          </button>
+        ))}
+      </div>
+      <label>
+        ¿Cuántas porciones de {g.label.toLowerCase()}?
+        <Stepper value={count} onChange={setCount} />
+      </label>
+      <label>
+        Nota (opcional)
+        <input placeholder="Ej. Arepa con queso" value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      {error && <p className="error">{error}</p>}
+      <div className="actions">
+        <button className="btn" onClick={onCancel}>Cancelar</button>
+        <button
+          className="btn primary"
+          disabled={busy || n <= 0}
+          onClick={() => onSave({ food_id: null, name: note.trim() || g.label, serving: '', servings: n, ...zero(), [group]: 1 })}
+        >
+          Agregar
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -299,7 +352,7 @@ function EditEntrySheet({ entry, onClose, onSaved }: { entry: Entry; onClose: ()
   const [meal, setMeal] = useState<Meal>(entry.meal)
   const [error, setError] = useState<string | null>(null)
   const s = parseNum(servings)
-  const m = { protein: entry.protein * s, carbs: entry.carbs * s, fat: entry.fat * s }
+  const quick = !entry.food_id && !entry.serving
 
   async function save() {
     const { data, error } = await supabase
@@ -309,16 +362,16 @@ function EditEntrySheet({ entry, onClose, onSaved }: { entry: Entry; onClose: ()
     onClose()
   }
 
+  const label = quick
+    ? `Porciones de ${GROUPS.find((g) => g.key === mainGroup(entry))!.label.toLowerCase()}`
+    : `Porciones (1 porción = ${entry.serving || 'porción'})`
+
   return (
     <Sheet title={entry.name} onClose={onClose}>
       <div className="form">
         <label>
-          Porciones de {entry.serving || 'porción'}
-          <div className="stepper">
-            <button type="button" className="btn" onClick={() => setServings(String(Math.max(0.25, s - 0.5)))}>−</button>
-            <input inputMode="decimal" value={servings} onChange={(e) => setServings(e.target.value)} />
-            <button type="button" className="btn" onClick={() => setServings(String(s + 0.5))}>+</button>
-          </div>
+          {label}
+          <Stepper value={servings} onChange={setServings} />
         </label>
         <label>
           Comida
@@ -327,8 +380,8 @@ function EditEntrySheet({ entry, onClose, onSaved }: { entry: Entry; onClose: ()
           </select>
         </label>
         <div className="preview">
-          <strong>{num(kcal(m))} kcal</strong>
-          <MacroChips m={m} />
+          <strong>Cuenta como</strong>
+          <PortionChips p={scale(entry, s)} />
         </div>
         {error && <p className="error">{error}</p>}
         <div className="actions">
