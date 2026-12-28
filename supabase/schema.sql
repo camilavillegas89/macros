@@ -51,6 +51,12 @@ create table if not exists public.exercises (
 );
 create index if not exists exercises_user_day on public.exercises (user_id, day);
 
+-- Permisos: los proyectos nuevos de Supabase no dan acceso a las tablas por defecto
+grant usage on schema public to authenticated;
+grant select, insert, update, delete
+  on public.goals, public.foods, public.entries, public.exercises
+  to authenticated;
+
 -- Seguridad: cada usuario solo ve y modifica sus propios datos
 alter table public.goals     enable row level security;
 alter table public.foods     enable row level security;
